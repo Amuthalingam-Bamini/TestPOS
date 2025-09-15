@@ -1,0 +1,664 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  CASHIER
+  STORE_MANAGER
+}
+
+model User {
+  id           Int     @id @default(autoincrement())
+  email        String  @unique
+  name         String?
+  password     String
+  salt         String
+  role         Role    @default(CASHIER)
+  profileImage String?
+
+  sales          Sale[]
+  cashDrawers    CashDrawer[]
+  locations      Location[]
+  paymentMethods AdminPaymentMethod[]
+  employee       Employee?            @relation("UserEmployee")
+  refunds        Refund[]
+  imports        Import[]
+  adminProfile   AdminProfile?
+}
+
+model Item {
+  id          Int     @id @default(autoincrement())
+  name        String
+  sku         String  @unique
+  description String?
+  inStock     Int     @default(0)
+
+  createdDate  DateTime @default(now())
+  modifiedDate DateTime @updatedAt
+
+  variations Variation[] @relation("ItemToVariations")
+
+  categoryId       Int
+  category         Category           @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  InventoryHistory InventoryHistory[]
+  ItemPriceChange  ItemPriceChange[]
+}
+
+model Variation {
+  id              Int    @id @default(autoincrement())
+  name            String
+  sku             String @unique
+  type            String
+  barcode         String
+  measurementUnit String
+
+  unitBuyingPrice  Float     @default(0)
+  unitSellingPrice Float     @default(0)
+  mrp              Float     @default(0)
+  inStock          Int       @default(0)
+  expiredDate      DateTime?
+
+  discountId Int?
+  taxId      Int?
+  chargeId   Int?
+
+  discount Discount? @relation("DiscountToVariation", fields: [discountId], references: [id], onDelete: SetNull)
+  tax      Tax?      @relation("TaxToVariation", fields: [taxId], references: [id], onDelete: SetNull)
+  charge   Charge?   @relation("ChargeToVariation", fields: [chargeId], references: [id], onDelete: SetNull)
+
+  itemId Int
+  item   Item @relation("ItemToVariations", fields: [itemId], references: [id], onDelete: Cascade)
+
+  createdDate  DateTime @default(now())
+  modifiedDate DateTime @updatedAt
+
+  // ✅ All operational models now relate to Variation
+  saleItems          SaleItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+  transferOrderItems TransferOrderItem[]
+  grnOrderItems      GRNOrderItem[]
+  wasteItems         WasteItem[]
+  vendorReturnItems VendorReturnItem[]
+  inventoryHistories InventoryHistory[]
+  priceChanges       ItemPriceChange[]
+}
+
+model Category {
+  id           Int      @id @default(autoincrement())
+  name         String   @unique
+  items        Item[]
+  createdDate  DateTime @default(now())
+  modifiedDate DateTime @updatedAt
+}
+
+model Discount {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String? // Optional description
+  percentage  Float
+  validFrom   DateTime? // Optional start date of discount validity
+  expiresOn   DateTime? // Optional expiry date
+  days        String? // Days applicable: e.g., "weekdays", "weekend", "friday" etc.
+  buyDiscount Float?
+
+  createdDate  DateTime @default(now())
+  modifiedDate DateTime @updatedAt
+
+  variations Variation[] @relation("DiscountToVariation")
+  saleItems  SaleItem[]
+}
+
+model Tax {
+  id         Int    @id @default(autoincrement())
+  name       String
+  type       String
+  percentage Float
+
+  //items Item[] @relation("TaxToItem")
+
+  createdDate  DateTime @default(now())
+  modifiedDate DateTime @updatedAt
+
+  variations Variation[] @relation("TaxToVariation")
+
+  saleItems SaleItem[]
+  sales     Sale[]
+}
+
+model Charge {
+  id     Int    @id @default(autoincrement())
+  name   String
+  amount Float
+  type   String
+
+  //items Item[] @relation("ChargeToItem")
+
+  variations Variation[] @relation("ChargeToVariation")
+  saleItems  SaleItem[]
+
+  createdDate  DateTime @default(now())
+  modifiedDate DateTime @updatedAt
+}
+
+model Sale {
+  id              Int      @id @default(autoincrement())
+  userId          Int
+  customerId      Int?
+  totalAmount     Float
+  paymentStatus   String
+  paymentMethod   String
+  saleDate        DateTime @default(now())
+  referenceNumber String   @unique
+  createdDate     DateTime @default(now())
+  modifiedDate    DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  saleItems              SaleItem[]
+  payments               Payment[]
+  taxes                  Tax[]
+  cashDrawerTransactions CashDrawerTransaction[]
+  refunds                Refund[]
+
+  @@index([userId])
+  @@index([customerId])
+}
+
+model SaleItem {
+  id          Int   @id @default(autoincrement())
+  saleId      Int
+  //itemId     Int
+  variationId Int?
+  quantity    Int
+  unitPrice   Float
+  totalPrice  Float
+
+  discountId Int?
+  discount   Discount? @relation(fields: [discountId], references: [id], onDelete: SetNull)
+
+  taxId Int?
+  tax   Tax? @relation(fields: [taxId], references: [id], onDelete: SetNull)
+
+  chargeId Int?
+  charge   Charge? @relation(fields: [chargeId], references: [id], onDelete: SetNull)
+
+  sale      Sale       @relation(fields: [saleId], references: [id])
+  //item Item @relation(fields: [itemId], references: [id])
+  variation Variation? @relation(fields: [variationId], references: [id])
+
+  @@index([saleId])
+  @@index([variationId])
+  @@index([discountId])
+  @@index([taxId])
+  @@index([chargeId])
+}
+
+model Payment {
+  id            Int      @id @default(autoincrement())
+  saleId        Int
+  amount        Float
+  balance       Float    @default(0)
+  paymentMethod String
+  paymentDate   DateTime @default(now())
+
+  sale Sale @relation(fields: [saleId], references: [id])
+
+  @@index([saleId])
+}
+
+model Customer {
+  id    Int     @id @default(autoincrement())
+  name  String
+  email String?
+  phone String?
+
+  sales Sale[]
+}
+
+enum CashDrawerStatus {
+  OPEN
+  CLOSED
+}
+
+enum TransactionType {
+  SALE
+  REFUND
+}
+
+model CashDrawer {
+  id             Int              @id @default(autoincrement())
+  userId         Int
+  openedAt       DateTime         @default(now())
+  closedAt       DateTime?
+  openingBalance Decimal          @default(0.00) @db.Decimal(10, 2)
+  closingBalance Decimal?         @db.Decimal(10, 2)
+  status         CashDrawerStatus
+
+  user         User                    @relation(fields: [userId], references: [id])
+  transactions CashDrawerTransaction[]
+
+  @@index([userId])
+}
+
+model CashDrawerTransaction {
+  id           Int             @id @default(autoincrement())
+  cashDrawerId Int
+  saleId       Int?
+  type         TransactionType
+  amount       Decimal         @db.Decimal(10, 2)
+  note         String?
+  createdAt    DateTime        @default(now())
+
+  cashDrawer CashDrawer @relation(fields: [cashDrawerId], references: [id])
+  sale       Sale?      @relation(fields: [saleId], references: [id])
+
+  @@index([cashDrawerId])
+  @@index([saleId])
+}
+
+model Location {
+  id                        Int     @id @default(autoincrement())
+  name                      String
+  phone                     String
+  addressLine1              String
+  addressLine2              String?
+  city                      String
+  state                     String
+  country                   String
+  postalCode                String
+  taxRegistrationNumber     String
+  companyRegistrationNumber String
+  status          String  @default("Inactive")
+  approvalStatus  String  @default("Pending")
+
+  adminId        Int
+  admin          User            @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  purchaseOrders PurchaseOrder[]
+  shipFromOrders TransferOrder[] @relation("ShipFromRelation")
+  shipToOrders   TransferOrder[] @relation("ShipToRelation")
+
+  createdAt DateTime @default(now())
+
+  @@index([adminId])
+}
+
+enum PaymentMethodType {
+  CASH
+  CREDIT
+  SPLIT
+  ONLINE
+  OTHER
+  WALLET
+  NO_SALE
+}
+
+model AdminPaymentMethod {
+  id            Int               @id @default(autoincrement())
+  label         String
+  paymentMethod PaymentMethodType
+  position      Int
+
+  adminId Int
+  admin   User @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+  modifiedAt DateTime @updatedAt
+
+  @@index([adminId])
+}
+
+model Employee {
+  id            Int       @id @default(autoincrement())
+  email         String    @unique
+  username      String    @unique
+  location      String // Not related to Location model
+  roleId        Int
+  phoneNumber   String? // New field (optional)
+  dob           DateTime? // New field: Date of Birth
+  dateOfJoining DateTime? // New field: Date of Joining
+  gender        String? // New field (e.g., "Male", "Female", "Other")
+
+  role   EmployeeRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  userId Int?         @unique
+  user   User?        @relation("UserEmployee", fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime           @default(now())
+  activities EmployeeActivity[]
+
+  @@index([roleId])
+}
+
+model EmployeeRole {
+  id          Int      @id @default(autoincrement())
+  role        String   @unique
+  permissions String[] // Multiple permissions stored as array of strings (PostgreSQL)
+
+  employees Employee[]
+}
+
+model EmployeeActivity {
+  id         Int      @id @default(autoincrement())
+  employeeId Int
+  role       String
+  action     String
+  resource   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Vendor {
+  id                        Int     @id @default(autoincrement())
+  name                      String
+  email                     String?
+  phone                     String?
+  addressLine1              String
+  addressLine2              String?
+  city                      String
+  region                    String
+  country                   String
+  postalCode                String
+  taxRegistrationNumber     String?
+  companyRegistrationNumber String?
+
+  purchaseOrders PurchaseOrder[]
+  vendorReturns  VendorReturn[]
+}
+
+model PurchaseOrder {
+  id               Int       @id @default(autoincrement())
+  vendorId         Int
+  shipToId         Int? // optional for migration
+  shipTo           Location? @relation(fields: [shipToId], references: [id])
+  expectedDelivery DateTime
+  poNumber         String    @unique
+  invoiceNumber    String    @unique
+  billingDate      DateTime
+  category         String // FMGC or Grocery
+  note             String?
+  status           String    @default("Pending")
+
+  vendor        Vendor                 @relation(fields: [vendorId], references: [id])
+  items         PurchaseOrderItem[]
+  createdAt     DateTime               @default(now())
+  receiveOrders ReceivePurchaseOrder[]
+  grnOrders     GRNOrder[]
+}
+
+model PurchaseOrderItem {
+  id               Int   @id @default(autoincrement())
+  purchaseOrderId  Int
+  variationId      Int // ✅ Now required
+  quantity         Int
+  unitBuyingPrice  Float
+  unitSellingPrice Float
+  mrp              Float
+  discount         Float // Percentage
+  tax              Float // Percentage
+  charge           Float @default(0)
+  amount           Float
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  variation     Variation     @relation(fields: [variationId], references: [id])
+
+  @@index([variationId])
+}
+
+model TransferOrder {
+  id         Int      @id @default(autoincrement())
+  shipFromId Int
+  shipToId   Int
+  receiver   String
+  note       String?
+  status     String   @default("Pending")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  shipFrom Location            @relation("ShipFromRelation", fields: [shipFromId], references: [id])
+  shipTo   Location            @relation("ShipToRelation", fields: [shipToId], references: [id])
+  items    TransferOrderItem[]
+}
+
+model TransferOrderItem {
+  id                 Int      @id @default(autoincrement())
+  transferOrderId    Int
+  variationId        Int
+  currentStockSource Int
+  currentStockDest   Int
+  transferStock      Int
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  // Relations
+  transferOrder TransferOrder @relation(fields: [transferOrderId], references: [id], onDelete: Cascade)
+  variation     Variation     @relation(fields: [variationId], references: [id])
+}
+
+model GRNOrder {
+  id            Int      @id @default(autoincrement())
+  status        String
+  vendorName    String
+  location      String
+  createdBy     String
+  paymentStatus String
+  createdAt     DateTime @default(now())
+
+  purchaseOrderId Int?
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+
+  items    GRNOrderItem[]
+  payments ReceivePurchaseOrderPayment[]
+}
+
+model GRNOrderItem {
+  id           Int   @id @default(autoincrement())
+  grnOrderId   Int
+  variationId  Int
+  buyingPrice  Float
+  sellingPrice Float
+  mrp          Float
+  receiveStock Int
+
+  grnOrder  GRNOrder  @relation(fields: [grnOrderId], references: [id])
+  variation Variation @relation(fields: [variationId], references: [id])
+
+  @@unique([grnOrderId, variationId])
+}
+
+model WasteManagementOrder {
+  id        Int         @id @default(autoincrement())
+  shipTo    String?
+  approver  String?
+  orderDate DateTime?
+  notes     String?
+  status    String      @default("Pending")
+  items     WasteItem[]
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+}
+
+model WasteItem {
+  id              Int                   @id @default(autoincrement())
+  wasteOrderId    Int
+  variationId     Int
+  currentStock    Int
+  buyingPrice     Float
+  mrp             Float
+  sellingPrice    Float
+  adjustmentStock Int
+  reason          String
+
+  wasteOrder WasteManagementOrder @relation(fields: [wasteOrderId], references: [id])
+  Variation  Variation            @relation(fields: [variationId], references: [id])
+}
+
+
+model VendorReturn {
+  id           Int               @id @default(autoincrement())
+  vendorId     Int
+  returnReason String
+  note         String?
+  status       String            @default("Pending")
+  createdAt    DateTime          @default(now())
+
+  vendor       Vendor            @relation(fields: [vendorId], references: [id])
+  items        VendorReturnItem[]
+}
+
+model VendorReturnItem {
+  id             Int          @id @default(autoincrement())
+  vendorReturnId Int
+  variationId    Int
+  quantity       Int
+
+  vendorReturn VendorReturn @relation(fields: [vendorReturnId], references: [id])
+  variation    Variation    @relation(fields: [variationId], references: [id])
+}
+
+
+model InventoryHistory {
+  id          Int      @id @default(autoincrement())
+  date        DateTime @default(now())
+  itemId      Int
+  variationId Int?
+  sku         String
+  location    String
+  adjustment  Int
+
+  item      Item       @relation(fields: [itemId], references: [id])
+  variation Variation? @relation(fields: [variationId], references: [id])
+}
+
+model ItemPriceChange {
+  id                Int      @id @default(autoincrement())
+  itemId            Int
+  variationId       Int?
+  oldSellingPrice   Float
+  oldBuyingPrice    Float
+  newSellingPrice   Float
+  newBuyingPrice    Float
+  sellingDifference Float?
+  buyingDifference  Float?
+  modifiedDate      DateTime @default(now())
+
+  item      Item       @relation(fields: [itemId], references: [id])
+  variation Variation? @relation(fields: [variationId], references: [id])
+}
+
+model Refund {
+  id                  Int     @id @default(autoincrement())
+  referenceNumber     String  @unique
+  returnedVariationId Int
+  returnedQuantity    Int
+  changedVariationId  Int
+  changedQuantity     Int
+  paymentMethod       String
+  paymentAmount       Float
+  saleId              Int
+  oldTotal            Float
+  newTotal            Float
+  balance             Float
+  amount              Float
+  type                String  @default("REFUND")
+  description         String?
+  userId              Int
+
+  // Relations
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Import {
+  id        Int          @id @default(autoincrement())
+  fileName  String // e.g., "items.xlsx"
+  stats     Json?
+  status    ImportStatus @default(PROCESSING)
+  createdAt DateTime     @default(now())
+
+  // Relation to User
+  createdBy     Int
+  createdByUser User @relation(fields: [createdBy], references: [id])
+}
+
+enum ImportStatus {
+  PROCESSING
+  COMPLETED
+}
+
+model ReceivePurchaseOrder {
+  id                 Int    @id @default(autoincrement())
+  purchaseOrderId    Int
+  variationName      String
+  unitSellingPrice   Float
+  orderedQuantity    Int
+  previouslyReceived Int    @default(0)
+  receivedQuantity   Int
+  totalAmount        Float
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ReceivePurchaseOrderPayment {
+  id            Int    @id @default(autoincrement())
+  grnId         Int
+  amount        Float
+  paidAmount    Float
+  pendingAmount Float
+  paymentStatus String @default("pending")
+  paymentMethod String
+
+  grn GRNOrder @relation(fields: [grnId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AdminProfile {
+  id                       Int      @id @default(autoincrement())
+  ownerName                String
+  email                    String
+  phone                    String
+  businessName             String
+  userName                 String
+  businessType             String
+  businessAddressLine1     String
+  businessAddressLine2     String?
+  city                     String
+  province                 String
+  country                  String
+  postalCode               String
+  timeZone                 String
+  currency                 String
+  taxRegistrationNumber    String?
+  companyRegistrationNumber String?
+
+  // Relation with User
+  userId Int    @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Export {
+  id        Int      @id @default(autoincrement())
+  fileName  String
+  sheet     String
+  status    String   @default("Pending")
+  createdAt DateTime @default(now())
+}

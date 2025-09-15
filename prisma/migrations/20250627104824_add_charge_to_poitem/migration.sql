@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "PurchaseOrderItem" ADD COLUMN     "charge" DOUBLE PRECISION NOT NULL DEFAULT 0;
